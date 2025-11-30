@@ -2,49 +2,46 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-// ================== LCD ==================
-LiquidCrystal_I2C lcd(0x27, 20, 4);   // Địa chỉ 0x27, LCD 20x4
+LiquidCrystal_I2C lcd(0x27, 20, 4);   
 
-// ================== ADS1232 PIN ==================
+
 #define ADS_DOUT   19   // DRDY/DOUT
 #define ADS_SCLK   18   // Serial Clock
 #define ADS_PDWN   5    // Power down / reset
 #define ADS_SPEED  17   // 0 = 10SPS, 1 = 80SPS
 
-// ================== BUTTON PIN ==================
-#define BTN_CAL    14   // Nút hiệu chuẩn scale
-#define BTN_TARE   27   // Nút reset 0 (tare)
 
-// ================== ADC PARAM ==================
+#define BTN_CAL    14   // nut scale
+#define BTN_TARE   27   // reset 0 
+
+
 const float VREF = 3.3;       // Vref ADS1232
 const int   PGA  = 128;       // Gain nội, chỉnh theo jumper GAIN0/GAIN1
 const long  ADC_FULL_SCALE = 1L << 23;  // 2^23 (24-bit signed)
 
-// ======= KHỐI LƯỢNG CHUẨN DÙNG KHI CALIB SCALE =======
-const float CAL_KNOWN_WEIGHT_KG = 1.0f;   // chỉnh lại nếu dùng quả 0.5kg, 2kg,...
 
-// ================== CALIB VARIABLES ==================
-long  adcOffset        = 0;    // offset do mạch gây ra (không tải)
+const float CAL_KNOWN_WEIGHT_KG = 1.0f;   // chinh lai sau
+
+long  adcOffset        = 0;    // offset do mach gay ra khi khong co tai
 float scaleKgPerCode   = 0.0f; // kg / code sau khi calib scale
-long  tareOffsetCodes  = 0;    // offset do nút TARE (ví dụ để trừ trọng lượng ly)
+long  tareOffsetCodes  = 0;    // offset do nut 27 (de reset 0)
 
-// ================== TRẠNG THÁI HỆ THỐNG ==================
+
 enum State {
-  STATE_ZERO_PROMPT,      // Nhắc người dùng bỏ hết vật
-  STATE_ZERO_MEASURE,     // Đo offset zero
-  STATE_NORMAL,           // Cân bình thường
-  STATE_CAL_PLACE_WEIGHT, // Nhắc đặt vật chuẩn
-  STATE_CAL_MEASURE       // Đo để calib scale
+  STATE_ZERO_PROMPT,      // doi 5s
+  STATE_ZERO_MEASURE,     // do offset zero
+  STATE_NORMAL,           // che do can binh thuong
+  STATE_CAL_PLACE_WEIGHT, // nhac dat vat chuan
+  STATE_CAL_MEASURE       // calib he so scale
 };
 
-State currentState = STATE_ZERO_PROMPT;
+State currentState = STATE_ZERO_PROMPT; 
 unsigned long stateStartMillis = 0;
 
-// ================== HÀM ĐỌC NÚT NHẤN ==================
 bool isButtonPressed(uint8_t pin) {
-  // Input pull-up: nhấn = LOW
+
   if (digitalRead(pin) == LOW) {
-    delay(30); // debounce đơn giản
+    delay(30); 
     if (digitalRead(pin) == LOW) {
       return true;
     }
@@ -52,16 +49,10 @@ bool isButtonPressed(uint8_t pin) {
   return false;
 }
 
-// ================== ADS1232: ĐỌC 24-BIT RAW ==================
 long ads1232ReadRaw() {
-  // 1. Đợi DRDY/DOUT xuống LOW (dữ liệu sẵn sàng)
   while (digitalRead(ADS_DOUT) == HIGH) {
-    // có thể thêm timeout nếu muốn
   }
-
   long value = 0;
-
-  // 2. Clock 24 bit, MSB trước
   for (int i = 0; i < 24; i++) {
     digitalWrite(ADS_SCLK, HIGH);
     delayMicroseconds(1);
@@ -70,21 +61,17 @@ long ads1232ReadRaw() {
     delayMicroseconds(1);
   }
 
-  // 3. Sign-extend 24-bit signed lên 32-bit
-  if (value & 0x800000) {   // nếu bit 23 = 1 (số âm)
-    value |= 0xFF000000;    // set các bit 31..24
+  if (value & 0x800000) {   
+    value |= 0xFF000000;   
   }
-
-  // 4. Thêm 1 xung clock để hoàn tất chu kỳ
   digitalWrite(ADS_SCLK, HIGH);
   delayMicroseconds(1);
   digitalWrite(ADS_SCLK, LOW);
 
   return value;
 }
-
-// Đọc trung bình N mẫu để giảm nhiễu
-long ads1232ReadAverage(int N) {
+//doc N mau de giam nhieu
+long scaleAverage(int N) {
   long sum = 0;
   for (int i = 0; i < N; i++) {
     sum += ads1232ReadRaw();
@@ -93,11 +80,10 @@ long ads1232ReadAverage(int N) {
 }
 
 // Chuyển code ADC → điện áp
-float adcCodeToVoltage(long code) {
+float adcToVol(long code) {
   return ( (float)code / (float)ADC_FULL_SCALE ) * (VREF / (float)PGA);
 }
 
-// ================== HIỆU CHUẨN OFFSET (ZERO) ==================
 void doZeroCalibration() {
   lcd.clear();
   lcd.setCursor(0, 0);
@@ -105,12 +91,10 @@ void doZeroCalibration() {
   lcd.setCursor(0, 1);
   lcd.print("Khong dat vat len");
 
-  // Đọc trung bình 20 mẫu khi không tải
-  adcOffset = ads1232ReadAverage(20);
+  adcOffset = scaleAverage(20);
 
-  // Sau khi đo xong, tare = 0
   tareOffsetCodes = 0;
-
+  
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("ZERO xong");
@@ -119,7 +103,6 @@ void doZeroCalibration() {
   delay(1500);
 }
 
-// ================== HIỆU CHUẨN SCALE ==================
 void doScaleCalibration() {
   lcd.clear();
   lcd.setCursor(0, 0);
@@ -130,26 +113,25 @@ void doScaleCalibration() {
   lcd.print(CAL_KNOWN_WEIGHT_KG, 3);
   lcd.print(" kg len can");
 
-  lcd.setCursor(0, 2);
-  lcd.print("Dung lai tay!");
+  
 
-  // Cho thoi gian de nguoi dung dat vat (3 giay)
   delay(3000);
 
-  lcd.setCursor(0, 3);
+  lcd.setCursor(0, 2);
   lcd.print("Dang do...");
 
-  long adcWithWeight = ads1232ReadAverage(20);
+  long adcWithWeight = scaleAverage(20);
   long diff = adcWithWeight - adcOffset;
 
   if (diff == 0) {
-    // Tranh chia 0
     scaleKgPerCode = 0.0f;
     lcd.clear();
     lcd.setCursor(0, 0);
     lcd.print("SCALE ERROR");
     lcd.setCursor(0, 1);
-    lcd.print("Khong thay doi ADC");
+    lcd.print("Khong co vat nao");
+    lcd.setCursor(0, 2);
+    lcd.print("duoc dat len can");
     delay(2000);
     return;
   }
@@ -164,12 +146,12 @@ void doScaleCalibration() {
   delay(1500);
 }
 
-// ================== TARE (RESET VỀ 0) ==================
+
 void doTare() {
-  // Lấy code sau khi đã trừ offset phần cứng
-  long raw = ads1232ReadAverage(10);
+ 
+  long raw = scaleAverage(10);
   long codeNoOffset = raw - adcOffset;
-  tareOffsetCodes = codeNoOffset;  // Vật hiện tại sẽ trở thành 0 kg
+  tareOffsetCodes = codeNoOffset;  
 
   lcd.clear();
   lcd.setCursor(0, 0);
@@ -179,7 +161,7 @@ void doTare() {
   delay(800);
 }
 
-// ================== HIỂN THỊ CÂN BÌNH THƯỜNG ==================
+
 void showNormalScreen(float weightKg, bool scaleValid) {
   lcd.setCursor(0, 0);
   lcd.print("CAN DIEN TU 0-1kg ");
@@ -188,7 +170,7 @@ void showNormalScreen(float weightKg, bool scaleValid) {
   lcd.print("Khoi luong:        ");
   lcd.setCursor(12, 1);
   if (scaleValid) {
-    lcd.print(weightKg, 4);   // 4 chu so thap phan
+    lcd.print(weightKg, 4);  
     lcd.print("kg");
   } else {
     lcd.print("---- kg");
@@ -208,9 +190,9 @@ void showNormalScreen(float weightKg, bool scaleValid) {
   lcd.print(digitalRead(BTN_TARE) == LOW ? "ON " : "OFF");
 }
 
-// ================== SETUP ==================
+
 void setup() {
-  // LCD
+
   Wire.begin();
   lcd.init();
   lcd.backlight();
@@ -255,7 +237,7 @@ void loop() {
   switch (currentState) {
     case STATE_ZERO_PROMPT:
       // Cho ~3s để nguoi dung bo het vat
-      if (millis() - stateStartMillis > 3000) {
+      if (millis() - stateStartMillis > 5000) {
         currentState = STATE_ZERO_MEASURE;
       }
       break;
@@ -267,7 +249,7 @@ void loop() {
       break;
 
     case STATE_NORMAL: {
-      // Đọc ADC, tính khối lượng (nếu đã có scale)
+
       long raw = ads1232ReadRaw();
       long codeNoOffset = raw - adcOffset;
       long codeNet = codeNoOffset - tareOffsetCodes;
@@ -281,7 +263,7 @@ void loop() {
 
       showNormalScreen(weight, scaleValid);
 
-      // Xử lý nút CAL → calib scale
+    
       if (isButtonPressed(BTN_CAL)) {
         currentState = STATE_CAL_PLACE_WEIGHT;
         stateStartMillis = millis();
@@ -293,17 +275,16 @@ void loop() {
         delay(500);
       }
 
-      // Xử lý nút TARE → reset về 0
+  
       if (isButtonPressed(BTN_TARE)) {
         doTare();
       }
 
-      delay(100); // tần số cập nhật ~10Hz
+      delay(100); 
       break;
     }
 
     case STATE_CAL_PLACE_WEIGHT:
-      // Chuyển ngay sang đo scale (ben trong co delay huong dan)
       currentState = STATE_CAL_MEASURE;
       break;
 
